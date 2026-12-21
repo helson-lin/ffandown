@@ -104,15 +104,23 @@ const getGotifyInfo = ({
  * @return {void}
  */
 const msg = (url, type, text, more) => {
-    const msgHandlerMap = {
-        'bark': getBarkInfo,
-        'feishu': getFeiShuInfo,
-        'dingding': getDingDingInfo,
-        'gotify': getGotifyInfo,
+    let sendInfo
+    switch (type) {
+        case 'bark':
+            sendInfo = getBarkInfo({ url, text, more })
+            break
+        case 'feishu':
+            sendInfo = getFeiShuInfo({ url, text, more })
+            break
+        case 'dingding':
+            sendInfo = getDingDingInfo({ url, text, more })
+            break
+        case 'gotify':
+            sendInfo = getGotifyInfo({ url, text, more })
+            break
+        default:
+            return Promise.resolve()
     }
-    const handler = msgHandlerMap[type]
-    if (!handler || typeof handler !== 'function') return Promise.resolve()
-    const sendInfo  = handler({ url, text, more })
     return new Promise((resolve, reject) => {
         if (!sendInfo.url) { 
             resolve()

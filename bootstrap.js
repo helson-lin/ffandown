@@ -11,6 +11,7 @@ process.on('uncaughtException', (err) => {
     Utils.LOG.error(`uncaughtException: ${err.message}`)
     Utils.LOG.error(err.stack)
     console.error(colors.red(`[Fatal Error] uncaught exception: ${err.message}`))
+    process.exit(1)
 })
 
 process.on('unhandledRejection', (reason) => {

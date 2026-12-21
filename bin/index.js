@@ -66,19 +66,81 @@ class Oimi {
         this.startMemoryCleanup()
     }
 
+    parseHeaders(headers) {
+        if (!headers) return []
+        if (typeof headers === 'string') {
+            try {
+                return this.parseHeaders(JSON.parse(headers))
+            } catch {
+                return []
+            }
+        }
+        if (Array.isArray(headers)) {
+            return headers
+            .map((header) => {
+                if (Array.isArray(header) && header.length === 2) {
+                    return { key: header[0], value: header[1] }
+                }
+                if (header?.key && header?.value) return { key: header.key, value: header.value }
+                return null
+            })
+            .filter(Boolean)
+        }
+        if (typeof headers === 'object') {
+            return Object.entries(headers)
+            .filter(([key, value]) => key && value)
+            .map(([key, value]) => ({ key, value }))
+        }
+        return []
+    }
+
+    serializeHeaders(headers) {
+        return JSON.stringify(this.parseHeaders(headers))
+    }
+
     buildRequestHeaders(headers, useragent) {
         const requestHeaders = {}
         if (useragent) requestHeaders['User-Agent'] = useragent
-        if (headers) {
-            if (Array.isArray(headers)) {
-                headers.forEach(header => {
-                    if (header?.key && header?.value) requestHeaders[header.key] = header.value
-                })
-            } else if (typeof headers === 'object') {
-                Object.assign(requestHeaders, headers)
-            }
-        }
+        this.parseHeaders(headers).forEach((header) => {
+            requestHeaders[header.key] = header.value
+        })
         return requestHeaders
+    }
+
+    getActiveMissionCount() {
+        return this.missionList.filter(mission => mission.status !== '2').length
+    }
+
+    sanitizeFileName(name) {
+        return String(name || '')
+        .replace(/[\\/]/g, '_')
+        .replace(/\.\./g, '_')
+        .trim()
+    }
+
+    resolveSafeDir(dir) {
+        const baseDir = path.resolve(this.OUTPUT_DIR ?? process.cwd())
+        if (!dir) return baseDir
+        let candidate = String(dir)
+        if (candidate.split(/[\\/]/).includes('..')) {
+            throw new Error('invalid download directory')
+        }
+        // 前端目录值经常是 /media 或 /media/xxx，统一映射到下载根目录下
+        if (candidate === '/media' || candidate === '/media/' || candidate.startsWith('/media/')) {
+            candidate = candidate.replace(/^\/media\/?/, '')
+        }
+        if (path.isAbsolute(candidate)) {
+            const absoluteDir = path.resolve(candidate)
+            if (absoluteDir === baseDir || absoluteDir.startsWith(baseDir + path.sep)) {
+                return absoluteDir
+            }
+            candidate = candidate.replace(/^\/+/, '')
+        }
+        const targetDir = path.resolve(baseDir, candidate)
+        if (targetDir !== baseDir && !targetDir.startsWith(baseDir + path.sep)) {
+            throw new Error('invalid download directory')
+        }
+        return targetDir
     }
 
     /**
@@ -134,10 +196,11 @@ class Oimi {
      */
     getDownloadFilePathAndName(name, dir, outputFormat, enableTimeSuffix) {
         const tm = String(new Date().getTime())
+        const safeName = name ? this.sanitizeFileName(String(name).split('/').pop()) : ''
         // 如果没有名称，就用时间戳作为名称
-        let fileName = name ? name.split('/').pop() : tm
+        let fileName = safeName || tm
         // 获取文件下载的目录地址，在下载目录的基础上追加自定义二级目录
-        const dirPath = path.join(this.OUTPUT_DIR ?? process.cwd(), dir ?? '')
+        const dirPath = this.resolveSafeDir(dir)
         // 确保二级目录存在
         this.helper.ensureMediaDir(dirPath)
         // 是否需要时间戳后缀
@@ -145,8 +208,8 @@ class Oimi {
         const getFileName = () => {
             const fileFormat = outputFormat || 'mp4'
             // 只有自定义名称的情况下，才考虑是否拼接时间戳后缀
-            if (name && isNeedTimeSuffix) return name + '_' + tm + `.${fileFormat}`
-            if (name && !isNeedTimeSuffix) return name + `.${fileFormat}`
+            if (safeName && isNeedTimeSuffix) return safeName + '_' + tm + `.${fileFormat}`
+            if (safeName && !isNeedTimeSuffix) return safeName + `.${fileFormat}`
             return tm + `.${fileFormat}`
         }
         // 获取下载文件的名称
@@ -255,15 +318,17 @@ class Oimi {
         const missions = allMissions.slice(0, this.maxDownloadNum)
         for (let mission of missions) {
             const ffmpegHelper = new FfmpegHelper()
-            this.missionList.push({ ...mission, ffmpegHelper })
+            const headers = this.parseHeaders(mission.headers)
+            this.missionList.push({ ...mission, headers, ffmpegHelper, status: mission.status || '0' })
             log.info('Init mission for start download')
             await this.startDownload({
                 ffmpegHelper,
-                mission,
+                mission: { ...mission, headers },
                 outputformat: mission.outputformat || 'mp4',
                 preset: mission.preset || 'medium',
-                headers: mission.headers || {},
+                headers,
                 onlyTranscode: mission.onlyTranscode || '0',
+                dirPath: mission.filePath ? path.dirname(mission.filePath) : undefined,
             }, false)
         }
     }
@@ -275,22 +340,24 @@ class Oimi {
      */
     async insertNewMission() {
         const waitingMissions = await DownloadService.queryMissionByType()
-        const missionListLen = this.missionList.length
+        const missionListLen = this.getActiveMissionCount()
         // 插入的任务的数量
-        const insertMissionNum = this.maxDownloadNum - missionListLen
-        if (waitingMissions.length > 0) {
+        const insertMissionNum = Math.max(0, this.maxDownloadNum - missionListLen)
+        if (waitingMissions.length > 0 && insertMissionNum > 0) {
             const insertMissions = waitingMissions.slice(0, insertMissionNum)
             for (let mission of insertMissions) {
                 const ffmpegHelper = new FfmpegHelper()
+                const headers = this.parseHeaders(mission.headers)
                 // mission.dataValues is json data
-                this.missionList.push({ ...mission, ffmpegHelper })
+                this.missionList.push({ ...mission, headers, ffmpegHelper })
                 await this.startDownload({
                     ffmpegHelper,
-                    mission,
+                    mission: { ...mission, headers },
                     outputformat: mission.outputformat || 'mp4',
                     preset: mission.preset || 'medium',
-                    headers: mission.headers || {},
+                    headers,
                     onlyTranscode: mission.onlyTranscode || '0',
+                    dirPath: mission.filePath ? path.dirname(mission.filePath) : undefined,
                 }, false)
             }
         }
@@ -321,9 +388,6 @@ class Oimi {
             'master.m3u8',
             'stream.m3u8',
             '/m3u8/',
-            'hls/',
-            'playlist',
-            'segments',
         ]
 
         const fullUrl = url.toLowerCase()
@@ -377,16 +441,15 @@ class Oimi {
                     // 检查 Content-Type
                     if (contentType.includes('application/vnd.apple.mpegurl') ||
                         contentType.includes('application/x-mpegURL') ||
+                        contentType.includes('application/x-mpegurl') ||
                         contentType.includes('audio/mpegurl') ||
-                        contentType.includes('audio/x-mpegurl') ||
-                        contentType.includes('text/plain')) {
+                        contentType.includes('audio/x-mpegurl')) {
                         resolve(true)
                         return
                     }
 
-                    // 如果是 text/plain，可能需要进一步检查内容
+                    // 文本类型需要看内容，不能直接当成 m3u8
                     if (contentType.includes('text/plain') || contentType.includes('text/')) {
-                        // 发送 GET 请求检查内容前几行
                         this.checkM3u8Content(url, headers).then(resolve).catch(() => resolve(false))
                     } else {
                         resolve(false)
@@ -442,19 +505,14 @@ class Oimi {
                     let data = ''
                     let bytesReceived = 0
                     const maxBytes = 1024 // 最多读取 1KB
+                    let settled = false
+                    const finish = (value) => {
+                        if (settled) return
+                        settled = true
+                        resolve(value)
+                    }
 
-                    res.on('data', (chunk) => {
-                        bytesReceived += chunk.length
-                        data += chunk.toString()
-
-                        // 限制读取的数据量
-                        if (bytesReceived >= maxBytes) {
-                            res.destroy()
-                        }
-                    })
-
-                    res.on('end', () => {
-                        // 检查是否包含 M3U8 特征标识
+                    const inspect = () => {
                         const m3u8Patterns = [
                             '#EXTM3U',
                             '#EXT-X-VERSION',
@@ -463,13 +521,23 @@ class Oimi {
                             '#EXT-X-STREAM-INF',
                             '#EXTINF',
                         ]
+                        finish(m3u8Patterns.some(pattern => data.toUpperCase().includes(pattern)))
+                    }
 
-                        const hasM3u8Pattern = m3u8Patterns.some(pattern =>
-                            data.toUpperCase().includes(pattern),
-                        )
+                    res.on('data', (chunk) => {
+                        bytesReceived += chunk.length
+                        data += chunk.toString()
 
-                        resolve(hasM3u8Pattern)
+                        // 限制读取的数据量。destroy 后不一定触发 end，所以这里直接判定。
+                        if (bytesReceived >= maxBytes) {
+                            inspect()
+                            res.destroy()
+                        }
                     })
+
+                    res.on('end', inspect)
+                    res.on('close', inspect)
+                    res.on('error', () => finish(false))
                 })
 
                 req.on('timeout', () => {
@@ -524,13 +592,18 @@ class Oimi {
      * @param {*} mission 
      */
     downloadDirectly(options) {
-        const { mission, dirPath, headers, uid } = options
+        const { mission, dirPath, headers, uid, outputformat } = options
         const normalizedHeaders = this.buildRequestHeaders(headers, mission.useragent)
+        const outputFormat = outputformat || mission.outputformat || 'mp4'
+        const outputBaseName = mission.filePath
+            ? path.basename(mission.filePath, path.extname(mission.filePath))
+            : mission.name
         const downloader = new M3U8Downloader({
             debug: true,
             url: mission.url,
-            filename: mission.name,
-            outputDir: dirPath,
+            filename: outputBaseName,
+            outputDir: dirPath || (mission.filePath ? path.dirname(mission.filePath) : undefined),
+            outputFormat,
             concurrency: 20,
             headers: normalizedHeaders,
             allowInsecureHttps: true,
@@ -541,8 +614,8 @@ class Oimi {
             const downloadedSize = progress.downloadedBytes
             const currentFileSize = progress.bytes
             const params = {
-                percent: progress.percentage >= 100 ? 100 : progress.percentage,
-                status: progress.percentage >= 100 ? '3' : '1',
+                percent: progress.percentage >= 100 ? 99 : progress.percentage,
+                status: '1',
                 currentMbs: currentSpeed,
                 timemark: '',
                 targetSize: progress.currentFileSize,
@@ -568,8 +641,9 @@ class Oimi {
             this.updateMission(uid, { ...mission, status: '4', message: String(error.message) })
         })
         downloader.on('merged-error', (error) => {
-            log.error('Catched merged error: ' + String(error.message))
-            this.updateMission(uid, { ...mission, status: '4', message: String(error.message) })
+            const message = error?.message || String(error)
+            log.error('Catched merged error: ' + message)
+            this.updateMission(uid, { ...mission, status: '4', message })
         })
         downloader.download()
 
@@ -595,22 +669,21 @@ class Oimi {
         .setPreset(preset)
         .setOutputFormat(outputformat)
         .start(params => {
-            // 实时更新任务信息
-            this.updateMission(uid, { ...mission, status: params.percent >= 100 ? '3' : '1', ...params })
+            // 进度到 100 仍可能在封装收尾，完成状态只在 end 事件里更新
+            this.updateMission(uid, { ...mission, ...params, status: '1' })
         }).then(() => {
             log.info(`Successfully downloaded task: ${mission.name}`)
             this.updateMission(uid, { ...mission, percent: 100, status: '3' }, true)
         }).catch((e) => {
             log.error('Catched downloading error: ' + String(e.message))
-            // 为什么终止下载会执行多次 catch
-            // 下载中发生错误
-            // 以下两种错误信息都是任务被暂停 （ffmpeg-fluent 任务暂停是通过杀掉进程实现的）
+            // fluent-ffmpeg 停止任务是通过杀掉进程实现的
             if ([
                 'ffmpeg was killed with signal SIGKILL',
+                'ffmpeg was killed with signal SIGINT',
+                'ffmpeg was killed with signal SIGTERM',
                 'ffmpeg exited with code 255',
             ].some(error => String(e).indexOf(error) !== -1)) {
-                // 任务被暂停 更新任务状态为暂停
-                this.updateMission(uid, { ...mission, status: '3', message: 'mission stopped' })
+                this.updateMission(uid, { ...mission, status: '2', message: 'mission stopped' })
             } else {
                 // 确保错误信息完整
                 const errorMessage = e.message || e.toString()
@@ -673,7 +746,7 @@ class Oimi {
                         headers: requestHeaders,
                         preset,
                         outputformat,
-                        dirPath,
+                        dirPath: dirPath || (mission.filePath ? path.dirname(mission.filePath) : undefined),
                     })
 
                     // 将 downloader 实例存储到 missionList 中
@@ -742,12 +815,12 @@ class Oimi {
             useragent,
             preset,
             outputformat,
-            headers,
+            headers: this.serializeHeaders(headers),
             audioUrl: query?.audioUrl || '',
             onlyTranscode: onlyTranscode || '0',
         }
         // over max download mission 超过设置的最大同时下载任务
-        if (this.missionList.length >= this.maxDownloadNum) {
+        if (this.getActiveMissionCount() >= this.maxDownloadNum) {
             mission.status = '5' // set mission status is waiting 设置任务状态为等待
             // 添加任务到数据库
             await this.insertWaitingMission(mission)
@@ -762,13 +835,14 @@ class Oimi {
             // continue download
             // 创建下载任务实例
             const ffmpegHelper = new FfmpegHelper()
-            this.missionList.push({ ...mission, ffmpegHelper })
+            const parsedHeaders = this.parseHeaders(headers)
+            this.missionList.push({ ...mission, headers: parsedHeaders, ffmpegHelper })
             await this.startDownload({ 
                 ffmpegHelper, 
-                mission, 
+                mission: { ...mission, headers: parsedHeaders }, 
                 outputformat, 
                 preset, 
-                headers, 
+                headers: parsedHeaders, 
                 onlyTranscode, 
                 dirPath,
             }, 
@@ -802,7 +876,11 @@ class Oimi {
                     log.info(`Paused FFmpeg download: ${mission.name}`)
                 }
 
-                this.updateMission(uid, { ...mission, status: '2' })
+                // 暂停后保留在 missionList 中，恢复时才能 SIGCONT / downloader.resume
+                mission.status = '2'
+                await DownloadService.update(uid, { status: '2' })
+                this.callbackStatus({ uid, name: mission.name, status: '2' })
+                this.insertNewMission()
             }
             return 'mission paused'
         } catch (e) {
@@ -824,13 +902,17 @@ class Oimi {
             if (mission.m3u8Downloader) {
                 mission.m3u8Downloader.resume()
                 log.info(`Resumed M3U8 download: ${mission.name}`)
-                this.updateMission(uid, { ...mission, status: '1' })
+                mission.status = '1'
+                await DownloadService.update(uid, { status: '1' })
+                this.callbackStatus({ uid, name: mission.name, status: '1' })
             }
             // 如果是 FFmpeg 下载任务，使用 ffmpegHelper
             else if (mission.ffmpegHelper) {
                 mission.ffmpegHelper.kill('SIGCONT')
                 log.info(`Resumed FFmpeg download: ${mission.name}`)
-                this.updateMission(uid, { ...mission, status: '1' })
+                mission.status = '1'
+                await DownloadService.update(uid, { status: '1' })
+                this.callbackStatus({ uid, name: mission.name, status: '1' })
             }
 
             return { code: 0 }
@@ -840,8 +922,10 @@ class Oimi {
             if (mission) {
                 try {
                     mission = mission.toJSON()
+                    mission.headers = this.parseHeaders(mission.headers)
                     log.info('Resume download mission: ' + JSON.stringify(mission, null, 2))
                     const suffix = this.helper.getUrlFileExt(mission.filePath)
+                    const dirPath = mission.filePath ? path.dirname(mission.filePath) : undefined
 
                     // 根据任务类型决定恢复方式
                     if (mission.onlyTranscode === '1') {
@@ -849,11 +933,7 @@ class Oimi {
                         let isM3u8 = this.isM3u8Url(mission.url)
 
                         if (!isM3u8) {
-                            // 进行异步检测
-                            const requestHeaders = {}
-                            if (mission.useragent) {
-                                requestHeaders['User-Agent'] = mission.useragent
-                            }
+                            const requestHeaders = this.buildRequestHeaders(mission.headers, mission.useragent)
 
                             try {
                                 isM3u8 = await this.isM3u8UrlAsync(mission.url, requestHeaders)
@@ -865,19 +945,12 @@ class Oimi {
                         }
 
                         if (isM3u8) {
-                            // M3U8 任务需要重新开始下载
-                            const { dirPath } = this.getDownloadFilePathAndName(
-                                mission.name, 
-                                mission.dir, 
-                                mission.outputformat, 
-                                mission.enableTimeSuffix,
-                            )
                             this.missionList.push({ ...mission })
                             await this.startDownload({
                                 mission,
                                 outputformat: mission.outputformat || 'mp4',
                                 preset: mission.preset || 'medium',
-                                headers: mission.headers || {},
+                                headers: mission.headers,
                                 onlyTranscode: mission.onlyTranscode || '0',
                                 dirPath,
                             }, false)
@@ -890,8 +963,9 @@ class Oimi {
                                 mission,
                                 outputformat: mission.outputformat || suffix,
                                 preset: mission.preset || 'medium',
-                                headers: mission.headers || {},
+                                headers: mission.headers,
                                 onlyTranscode: mission.onlyTranscode || '0',
+                                dirPath,
                             }, false)
                         }
                     } else {
@@ -903,8 +977,9 @@ class Oimi {
                             mission,
                             outputformat: mission.outputformat || suffix,
                             preset: mission.preset || 'medium',
-                            headers: mission.headers || {},
+                            headers: mission.headers,
                             onlyTranscode: mission.onlyTranscode || '0',
+                            dirPath,
                         }, false)
                     }
 
@@ -926,6 +1001,11 @@ class Oimi {
      * @param {string} uid
      */
     deleteDownload(uid) {
+        const uids = Array.isArray(uid) ? uid : [uid]
+        return Promise.all(uids.map((item) => this.deleteOneDownload(item))).then(() => undefined)
+    }
+
+    deleteOneDownload(uid) {
         return new Promise((resolve, reject) => {
             try {
                 // 存在正在进行中的任务，那么需要将任务暂停并且删除掉

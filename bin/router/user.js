@@ -23,7 +23,7 @@ function createUserRouter () {
             } else {
                 const hashedPassword = await bcrypt.hash(password, 10)
                 const user = await UserService.create({ uid: uuidv4(), username, password: hashedPassword, on: '1' })
-                res.send({ code: 0, data: { username, password, uid: user?.uid } })
+                res.send({ code: 0, data: { username, uid: user?.uid } })
             }
         } catch (e) {
             res.send({ code: 1, message: e.message })

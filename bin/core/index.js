@@ -285,8 +285,16 @@ class FfmpegHelper {
      * @returns 
      */
     setHeaders (headers) {
-        if (Object.prototype.toString.call(headers) !== '[object Array]') return this
-        if (headers && headers.length > 0) this.HEADERS = headers
+        if (!headers) return this
+        if (Array.isArray(headers)) {
+            if (headers.length > 0) this.HEADERS = headers
+            return this
+        }
+        if (typeof headers === 'object') {
+            this.HEADERS = Object.entries(headers)
+            .filter(([key, value]) => key && value)
+            .map(([key, value]) => ({ key, value }))
+        }
         return this
     }
 
@@ -567,10 +575,9 @@ class FfmpegHelper {
 
             // 流拷贝无需设置编码预设
 
-            // 添加错误处理和恢复选项
+            // 添加错误处理和恢复选项。下载场景允许一定比例的坏帧，避免 0.0 直接失败。
             this.ffmpegCmd.outputOptions('-err_detect ignore_err')
             this.ffmpegCmd.outputOptions('-fflags +genpts+igndts')
-            this.ffmpegCmd.outputOptions('-max_error_rate 0.0')
 
             // 硬件加速已禁用
             const hwAccelInfo = null
@@ -634,17 +641,17 @@ class FfmpegHelper {
 
             const allow = support[targetExt] || support.mp4
 
-            // 默认尝试 copy
+            // 默认尝试 copy。编码未知时不能当成不兼容，否则 m3u8/直播会无故转码。
             let videoCopy = true
             let audioCopy = true
             const outputOpts = []
 
-            if (!allow.video.includes(v)) videoCopy = false
-            if (!allow.audio.includes(a)) audioCopy = false
+            if (v && !allow.video.includes(v)) videoCopy = false
+            if (a && !allow.audio.includes(a)) audioCopy = false
 
-            // bitstream filter 处理（常见容器间 H.264/H.265 搬运问题）
-            const needH264Bsf = ['mp4', 'mov'].includes(targetExt) && v === 'h264'
-            const needHevcBsf = ['mp4', 'mov'].includes(targetExt) && (v === 'hevc' || v === 'h265')
+            // Annex B 转换只应在输出 TS 时使用；写 MP4/MOV 时强制 annexb 会得到无法播放的文件。
+            const needH264Bsf = targetExt === 'ts' && v === 'h264'
+            const needHevcBsf = targetExt === 'ts' && (v === 'hevc' || v === 'h265')
 
             if (videoCopy) {
                 outputOpts.push('-c:v copy')

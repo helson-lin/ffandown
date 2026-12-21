@@ -1,0 +1,6 @@
+extensions:
+  - addsTo:
+      pack: codeql/javascript-all
+      extensible: barrierModel
+    data:
+      - ["global", "Member[validateWebhookUrl].ReturnValue", "request-forgery"]

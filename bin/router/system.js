@@ -3,20 +3,19 @@ const bodyParser = require('body-parser')
 const i18n = require('../utils/locale')
 const Utils = require('../utils/index')
 const path = require('path')
-const validate = require('../middleware/validate')
-const { query } = require('express-validator')
 const jsonParser = bodyParser.json()
 
 function createSystemRouter (oimi) {
     const systemRouter = express.Router()
     // 子路由
     systemRouter.get('/config', async (req, res) => {
-        res.send({ code: 0, data: oimi.config })
+        const { secret, ...safeConfig } = oimi.config || {}
+        res.send({ code: 0, data: safeConfig })
     })
 
     systemRouter.post('/config', jsonParser, async (req, res) => {
-        const data = req.body
-        data.port = Number(data.port)
+        const data = { ...(oimi.config || {}), ...req.body }
+        if (data.port !== undefined) data.port = Number(data.port)
         Utils.modifyYml(data)
         // sync data to config on instance
         oimi.config = data
@@ -61,11 +60,14 @@ function createSystemRouter (oimi) {
         }
     })
 
-    systemRouter.get('/testWebhook', validate([
-        query('webhooks').isString().notEmpty().withMessage('webhooks is required'),
-        query('webhookType').isString().notEmpty().withMessage('webhookType is required'),
-    ]), async (req, res) => {
-        const { webhookType, webhooks } = req.query
+    systemRouter.get('/testWebhook', async (req, res) => {
+        // 只使用已保存配置中的 webhook，避免把查询参数里的任意 URL 拿去发请求
+        const webhooks = oimi.config?.webhooks
+        const webhookType = oimi.config?.webhookType
+        if (!webhooks || !webhookType) {
+            res.send({ code: 1, message: i18n._('query_error') })
+            return
+        }
         try {
             Utils.msg(webhooks, webhookType, i18n._('msg_title'), i18n._('test_notification'))
             .then(() => {

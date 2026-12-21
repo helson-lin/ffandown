@@ -85,7 +85,7 @@ const PluginService = {
     },
     async queryByPage ({ pageNumber = 1, pageSize = 1, sortField = 'crt_tm', sortOrder = 'DESC', status = '1,0' }) {
         try {
-            const statusList = String(status || '1').split(',').map(item => Number(item.trim()))
+            const statusList = String(status || '1').split(',').map(item => String(item.trim()))
             const offset = (pageNumber - 1) * pageSize
             const options = {
                 limit: pageSize,

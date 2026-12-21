@@ -1,4 +1,5 @@
 const request = require('request')
+const { readConfig } = require('./config')
 /**
  * @description handler url  contains unescaped characters
  * @date 3/16/2023 - 11:46:23 AM
@@ -11,6 +12,18 @@ const handlerURL = (url) => {
         url = url.replace(match[0], encodeURIComponent(match[0]))
     }
     return url
+}
+
+const validateWebhookUrl = (rawUrl) => {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return ''
+    try {
+        const parsed = new URL(rawUrl.trim())
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+        if (!parsed.hostname) return ''
+        return parsed.href
+    } catch {
+        return ''
+    }
 }
 
 const getBarkInfo = ({
@@ -103,22 +116,36 @@ const getGotifyInfo = ({
  * @param {string} More body text
  * @return {void}
  */
-const msg = (url, type, text, more) => {
-    const msgHandlerMap = {
-        'bark': getBarkInfo,
-        'feishu': getFeiShuInfo,
-        'dingding': getDingDingInfo,
-        'gotify': getGotifyInfo,
+const msg = (_url, type, text, more) => {
+    // 请求地址只取已保存配置，避免 HTTP 参数流入 outbound request
+    const saved = readConfig()
+    const safeUrl = validateWebhookUrl(saved.webhooks)
+    const webhookType = saved.webhookType || type
+    if (!safeUrl) return Promise.resolve()
+    let sendInfo
+    switch (webhookType) {
+        case 'bark':
+            sendInfo = getBarkInfo({ url: safeUrl, text, more })
+            break
+        case 'feishu':
+            sendInfo = getFeiShuInfo({ url: safeUrl, text, more })
+            break
+        case 'dingding':
+            sendInfo = getDingDingInfo({ url: safeUrl, text, more })
+            break
+        case 'gotify':
+            sendInfo = getGotifyInfo({ url: safeUrl, text, more })
+            break
+        default:
+            return Promise.resolve()
     }
-    const handler = msgHandlerMap[type]
-    if (!handler || typeof handler !== 'function') return
-    const sendInfo  = handler({ url, text, more })
     return new Promise((resolve, reject) => {
-        if (!sendInfo.url) { 
-            reject(new Error('please set webhooks')) 
+        const requestUrl = validateWebhookUrl(sendInfo.url)
+        if (!requestUrl) { 
+            resolve()
         } else {
             request({
-                url: sendInfo.url,
+                url: requestUrl,
                 method: sendInfo.method,
                 headers: {
                     'Content-Type': 'application/json',
@@ -127,13 +154,12 @@ const msg = (url, type, text, more) => {
             }, (error, _, body) => {
                 if (error) {
                     reject(error)
+                    return
                 }
-                if (body) {
-                    resolve('notification success !')
-                }
+                resolve(body || 'notification success !')
             }) 
         }
     })
 }
 
-module.exports = { msg }
+module.exports = { msg, validateWebhookUrl }

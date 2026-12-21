@@ -58,8 +58,7 @@ const Helper = {
             if (supported.indexOf(process.platform) === -1) {
                 reject(new Error('the platform not support auto chmod, please do it by yourself'))
             } else {
-                const cmd = `chmod +x ${file}`
-                this.execCmd(cmd).then(() => {
+                fse.chmod(file, 0o755).then(() => {
                     resolve('chmod success')
                 }).catch((e) => reject(e))
             }
@@ -167,6 +166,7 @@ const Helper = {
         } catch (e) {
             const errorMsg = `[ffandown] download and set env failed:\nURL: ${url}\nError: ${String(e).trim()}`
             console.warn(colors.bgRed(errorMsg))
+            throw e
         }
     },
     /**

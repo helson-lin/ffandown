@@ -123,6 +123,11 @@ const SysDownloadDb = sequelize.define('sys_download', {
         default: '0',
         comment: 'only transcode 0/no 1/yes',
     },
+    headers: {
+        type: Sequelize.TEXT,
+        allowNull: true,
+        comment: 'custom request headers json',
+    },
     status: {
         type: Sequelize.STRING,
         allowNull: false,

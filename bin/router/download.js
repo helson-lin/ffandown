@@ -17,9 +17,10 @@ const { query, body } = require('express-validator')
 async function createDonwloadMission (oimi, options) {
     const parsedData = await autoParser(options.url)
     // 解析的数据内可能存在 cookie /audioUrl 等信息
-    if (!parsedData || !parsedData?.url) {
-        Utils.LOG.error('parser url error:' + options.url)
-    } else {
+        if (!parsedData || !parsedData?.url) {
+            Utils.LOG.error('parser url error:' + options.url)
+            throw new Error('parser url error')
+        }
         log.verbose(JSON.stringify(parsedData, null, 4))
         const data = Object.assign(options, { url: parsedData.url })
         // parsedData 的 cookies 信息存储到 headers 内
@@ -38,13 +39,8 @@ async function createDonwloadMission (oimi, options) {
             }, [])
             data.headers = data.headers.concat(headers)
         }
-        // 创建下载任务
-        oimi.createDownloadMission(data).then(() => {
-            Utils.LOG.info(`${i18n._('create_success')}:` + options.url)
-        }).catch((e) => {
-            Utils.LOG.error(`${i18n._('create_failed')}:` + e)
-        })
-    }
+        await oimi.createDownloadMission(data)
+        Utils.LOG.info(`${i18n._('create_success')}:` + options.url)
 }
 
 /**
@@ -78,7 +74,7 @@ function createDownloadRouter (oimi) {
             try {
                 if (Array.isArray(url)) {
                     for (const urlItem of url) {
-                        createDonwloadMission(oimi, {
+                        await createDonwloadMission(oimi, {
                             url: urlItem, 
                             dir, 
                             audioUrl,
@@ -92,7 +88,7 @@ function createDownloadRouter (oimi) {
                     }
                 } else {
                     // todo: 解析地址,返回的数据格式为{url, audioUrl}
-                    createDonwloadMission(oimi, {
+                    await createDonwloadMission(oimi, {
                         url,
                         name, 
                         dir,

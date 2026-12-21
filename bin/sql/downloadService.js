@@ -9,7 +9,10 @@ const DownloadService = {
     async create (body) {
         try {
             const time = new Date().toISOString()
-            const download = await SysDownloadDb.create({ ...body, crt_tm: time, upd_tm: time })
+            const headers = body.headers == null
+                ? body.headers
+                : (typeof body.headers === 'string' ? body.headers : JSON.stringify(body.headers))
+            const download = await SysDownloadDb.create({ ...body, headers, crt_tm: time, upd_tm: time })
             return Promise.resolve(download)
         } catch (e) {
             return Promise.reject(e)
@@ -51,7 +54,7 @@ const DownloadService = {
     },
     async queryByPage ({ pageNumber = 1, pageSize = 1, sortField = 'crt_tm', sortOrder = 'DESC', status = '1' }) {
         try {
-            const statusList = String(status || '1').split(',').map(item => Number(item.trim()))
+            const statusList = String(status || '1').split(',').map(item => String(item.trim()))
             const offset = (pageNumber - 1) * pageSize
             const options = {
                 limit: pageSize,
@@ -78,7 +81,7 @@ const DownloadService = {
             waiting: ['5'],
             downloading: ['0', '1', '2'],
             finished: ['3', '4'],
-            needResume: ['5'], // 可以恢复下载或者初始化时等待下载的任务 3/4不需要管
+            needResume: ['0', '1', '5'], // 重启后恢复未完成和排队任务；已停止任务保持停止
         }
         try {
             const allMissions = await SysDownloadDb.findAll({ 

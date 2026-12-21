@@ -1,0 +1,7 @@
+name: ffandown/webhook-sanitizer
+version: 0.0.1
+library: true
+extensionTargets:
+  codeql/javascript-all: "*"
+dataExtensions:
+  - models/*.yml

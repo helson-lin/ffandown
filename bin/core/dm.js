@@ -26,6 +26,7 @@ class M3U8Downloader extends EventEmitter {
         maxSegmentRetries = 5, // 单个片段最大重试次数
         skipFailedSegments = false, // 是否跳过持续失败的片段
         allowInsecureHttps = false, // 允许过期/自签名 HTTPS（不安全）
+        outputFormat = 'mp4',
     }) {
         super() // 调用EventEmitter的构造函数
         this.url = url
@@ -82,7 +83,9 @@ class M3U8Downloader extends EventEmitter {
 
         // 暂停和继续功能
         this.isPaused = false
+        this.isStopped = false
         this.isResuming = false
+        this.outputFormat = outputFormat
         // 下载状态文件 临时存储
         this.downloadStateFile = path.join(this.tempSegmentsDir, 'download_state.json')
 
@@ -487,6 +490,12 @@ class M3U8Downloader extends EventEmitter {
         // 等待所有下载完成
         await Promise.all(downloadPromises)
 
+        // 暂停或停止时不能合并半成品，否则暂停会变成“下载完成”
+        if (this.isPaused || this.isStopped) {
+            this.saveDownloadState()
+            return
+        }
+
         // 统计下载耗时
         const downloadElapsed = this.downloadStartTime ? (Date.now() - this.downloadStartTime) / 1000 : 0
         // 下载完成自动合并
@@ -502,7 +511,7 @@ class M3U8Downloader extends EventEmitter {
             downloadElapsed,
         })
         // 开始合并
-        this.mergeSegmentsWithFFmpeg()
+        this.mergeSegmentsWithFFmpeg(null, this.outputFormat)
     }
     // 下载工作线程
     async downloadWorker() {
@@ -626,7 +635,7 @@ class M3U8Downloader extends EventEmitter {
                     try {
                         const encryptedBuffer = Buffer.from(buffer)
                         const decryptedBuffer = this.decryptSegment(encryptedBuffer, index)
-                        buffer = decryptedBuffer.buffer
+                        buffer = decryptedBuffer
                         bytes = decryptedBuffer.length
                         this.log(`片段 ${index + 1} 解密成功`)
                     } catch (decryptError) {
@@ -635,7 +644,7 @@ class M3U8Downloader extends EventEmitter {
                     }
                 }
 
-                fs.writeFileSync(filepath, Buffer.from(buffer))
+                fs.writeFileSync(filepath, Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer))
 
                 this.downloadedCount++
                 this.downloadedBytes += bytes
@@ -827,7 +836,7 @@ class M3U8Downloader extends EventEmitter {
 
             // 监听错误
             command.on('error', (err) => {
-                this.emit('merged-error', `FFmpeg 合并失败: ${err.message}`)
+                this.emit('merged-error', err)
                 reject(err)
             })
 
@@ -1067,9 +1076,12 @@ class M3U8Downloader extends EventEmitter {
                 timestamp: Date.now(),
             }
 
-            // 确保输出目录存在
+            // 确保输出目录和临时目录存在
             if (!fs.existsSync(this.outputDir)) {
                 fs.mkdirSync(this.outputDir, { recursive: true })
+            }
+            if (!fs.existsSync(this.tempSegmentsDir)) {
+                fs.mkdirSync(this.tempSegmentsDir, { recursive: true })
             }
 
             fs.writeFileSync(this.downloadStateFile, JSON.stringify(state, null, 2), 'utf8')
@@ -1138,7 +1150,7 @@ class M3U8Downloader extends EventEmitter {
 
     // 暂停下载
     pause() {
-        if (!this.isPaused) {
+        if (!this.isPaused && !this.isStopped) {
             this.isPaused = true
             this.saveDownloadState()
             this.emit('paused', {
@@ -1149,9 +1161,22 @@ class M3U8Downloader extends EventEmitter {
         }
     }
 
+    // 停止下载，保留已下载片段，供之后恢复
+    stop() {
+        this.isStopped = true
+        this.isPaused = true
+        this.downloadQueue = []
+        this.saveDownloadState()
+        this.emit('stopped', {
+            downloadedCount: this.downloadedCount,
+            totalSegments: this.segments ? this.segments.length : 0,
+            downloadedBytes: this.downloadedBytes,
+        })
+    }
+
     // 继续下载
     resume() {
-        if (this.isPaused) {
+        if (this.isPaused && !this.isStopped) {
             this.isPaused = false
             this.isResuming = true
             this.log('继续下载...')

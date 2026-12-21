@@ -1,6 +1,8 @@
 const colors = require('colors')
 const { sequelize, SysDownloadDb } = require('./entity')
+const DownloadService = require('./downloadService')
 const dbOperation = {
+    DownloadService,
     async sync () {
         try {
             await sequelize.sync({ alter: true })

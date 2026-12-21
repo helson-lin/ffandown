@@ -11,12 +11,13 @@ function createSystemRouter (oimi) {
     const systemRouter = express.Router()
     // 子路由
     systemRouter.get('/config', async (req, res) => {
-        res.send({ code: 0, data: oimi.config })
+        const { secret, ...safeConfig } = oimi.config || {}
+        res.send({ code: 0, data: safeConfig })
     })
 
     systemRouter.post('/config', jsonParser, async (req, res) => {
-        const data = req.body
-        data.port = Number(data.port)
+        const data = { ...(oimi.config || {}), ...req.body }
+        if (data.port !== undefined) data.port = Number(data.port)
         Utils.modifyYml(data)
         // sync data to config on instance
         oimi.config = data

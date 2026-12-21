@@ -276,6 +276,10 @@ const getPlugin = (url, localUrl) => {
                 const { pluginInfo,  textRemoveComments } = await extractScriptBlock(pluginContent)
                 // 2. 解析插件信息
                 log.verbose(pluginInfo, textRemoveComments)
+                if (!pluginInfo) {
+                    reject('Lack of annotation information: name, author, description, version')
+                    return
+                }
                 required.forEach(requiredKey => {
                     if (pluginInfo[requiredKey] === undefined) lossKey.push(requiredKey)
                 })

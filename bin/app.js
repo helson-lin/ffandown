@@ -143,7 +143,11 @@ function createServer ({ port, oimi }) {
     app.use('/', createDownloadRouter(oimi))
     // websocket
     ws(app).getWss('/')
-    app.ws('/ws', (ws) => {
+    app.ws('/ws', (ws, req) => {
+        if (!req.session?.user?.username) {
+            ws.close()
+            return
+        }
         ws.send(Utils.sendWsMsg('connected'))
         ws.on('message', async (msg) => {
             try {
@@ -174,7 +178,7 @@ function createServer ({ port, oimi }) {
             // download frontend static file error;
             Utils.LOG.error(e)
             console.warn(colors.red(e))
-            process.exit(0)
+            process.exit(1)
         }
         const list = await getNetwork()
         const listenString = list.reduce((pre, val) => {

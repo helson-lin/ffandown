@@ -60,6 +60,49 @@ describe('FFmpeg input options by protocol', () => {
         expect(args).not.toContain('-headers')
     })
 
+    it('accepts object headers for HTTP inputs', () => {
+        const helper = new FfmpegHelper()
+        helper.setInputFile('https://example.com/video.m3u8').setHeaders({
+            Cookie: 'sid=1',
+            Referer: 'https://example.com',
+        })
+        helper.PROTOCOL_TYPE = 'm3u8'
+        helper.ffmpegCmd = ffmpeg(helper.INPUT_FILE)
+        helper.setInputOption()
+        const args = helper.ffmpegCmd._getArguments()
+        expect(args.join(' ')).toContain('sid=1')
+        expect(args[args.indexOf('-headers') + 1]).toContain('Referer: https://example.com')
+    })
+
+    it('copies streams when codecs are unknown instead of forcing transcode', () => {
+        const helper = new FfmpegHelper()
+        helper.setInputFile('https://example.com/video.m3u8')
+        helper.setOutputFile('/tmp/out.mp4')
+        helper.setOutputFormat('mp4')
+        helper.PROTOCOL_TYPE = 'm3u8'
+        helper.ffmpegCmd = ffmpeg(helper.INPUT_FILE)
+        helper.setOutputOption()
+        const args = helper.ffmpegCmd._getArguments()
+        expect(args).toEqual(expect.arrayContaining(['-c:v', 'copy', '-c:a', 'copy']))
+        expect(args).not.toContain('libx264')
+        expect(args).not.toContain('h264_mp4toannexb')
+        expect(args).not.toContain('-max_error_rate')
+    })
+
+    it('does not apply annexb bitstream filters when writing mp4', () => {
+        const helper = new FfmpegHelper()
+        helper.setInputFile('https://example.com/video.m3u8')
+        helper.setOutputFile('/tmp/out.mp4')
+        helper.setOutputFormat('mp4')
+        helper.videoCodec = 'h264'
+        helper.audioCodec = 'aac'
+        helper.ffmpegCmd = ffmpeg(helper.INPUT_FILE)
+        helper.setOutputOption()
+        const args = helper.ffmpegCmd._getArguments()
+        expect(args).not.toContain('h264_mp4toannexb')
+        expect(args).toEqual(expect.arrayContaining(['-c:v', 'copy', '-c:a', 'copy']))
+    })
+
     it.each(['http', 'https'])('keeps headers and reconnect options for %s HLS inputs', (protocol) => {
         const args = inputArguments(`${protocol}://example.com/video.m3u8`, 'm3u8', [
             { key: 'User-Agent', value: 'test-agent' },

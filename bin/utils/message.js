@@ -111,11 +111,11 @@ const msg = (url, type, text, more) => {
         'gotify': getGotifyInfo,
     }
     const handler = msgHandlerMap[type]
-    if (!handler || typeof handler !== 'function') return
+    if (!handler || typeof handler !== 'function') return Promise.resolve()
     const sendInfo  = handler({ url, text, more })
     return new Promise((resolve, reject) => {
         if (!sendInfo.url) { 
-            reject(new Error('please set webhooks')) 
+            resolve()
         } else {
             request({
                 url: sendInfo.url,
@@ -127,10 +127,9 @@ const msg = (url, type, text, more) => {
             }, (error, _, body) => {
                 if (error) {
                     reject(error)
+                    return
                 }
-                if (body) {
-                    resolve('notification success !')
-                }
+                resolve(body || 'notification success !')
             }) 
         }
     })

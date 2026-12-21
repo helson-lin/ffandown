@@ -302,15 +302,18 @@ describe('System Router', () => {
     it('returns config via GET /sys/config', async () => {
         const res = await agent.get('/sys/config')
         expect(res.status).toBe(200)
-        expect(res.body.data).toEqual(oimi.config)
+        const { secret, ...safeConfig } = oimi.config
+        expect(res.body.data).toEqual(safeConfig)
+        expect(res.body.data.secret).toBeUndefined()
     })
 
     it('updates config via POST /sys/config', async () => {
         const payload = { port: 9000, downloadDir: '/media' }
         const res = await agent.post('/sys/config').send(payload)
         expect(res.status).toBe(200)
-        expect(Utils.modifyYml).toHaveBeenCalledWith(payload)
-        expect(oimi.config).toEqual(payload)
+        expect(Utils.modifyYml).toHaveBeenCalledWith(expect.objectContaining(payload))
+        expect(oimi.config).toEqual(expect.objectContaining(payload))
+        expect(oimi.config.secret).toBe('test-secret')
     })
 
     it('reads version info via GET /sys/version', async () => {
@@ -369,6 +372,7 @@ describe('User Router', () => {
         expect(res.status).toBe(200)
         expect(UserService.create).toHaveBeenCalled()
         expect(res.body.code).toBe(0)
+        expect(res.body.data.password).toBeUndefined()
     })
 
     it('logs in when no users exist', async () => {

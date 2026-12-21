@@ -13,6 +13,18 @@ const handlerURL = (url) => {
     return url
 }
 
+const validateWebhookUrl = (rawUrl) => {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return ''
+    try {
+        const parsed = new URL(rawUrl.trim())
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+        if (!parsed.hostname) return ''
+        return parsed.href
+    } catch {
+        return ''
+    }
+}
+
 const getBarkInfo = ({
     url,
     more,
@@ -104,19 +116,21 @@ const getGotifyInfo = ({
  * @return {void}
  */
 const msg = (url, type, text, more) => {
+    const safeUrl = validateWebhookUrl(url)
+    if (!safeUrl) return Promise.resolve()
     let sendInfo
     switch (type) {
         case 'bark':
-            sendInfo = getBarkInfo({ url, text, more })
+            sendInfo = getBarkInfo({ url: safeUrl, text, more })
             break
         case 'feishu':
-            sendInfo = getFeiShuInfo({ url, text, more })
+            sendInfo = getFeiShuInfo({ url: safeUrl, text, more })
             break
         case 'dingding':
-            sendInfo = getDingDingInfo({ url, text, more })
+            sendInfo = getDingDingInfo({ url: safeUrl, text, more })
             break
         case 'gotify':
-            sendInfo = getGotifyInfo({ url, text, more })
+            sendInfo = getGotifyInfo({ url: safeUrl, text, more })
             break
         default:
             return Promise.resolve()
@@ -143,4 +157,4 @@ const msg = (url, type, text, more) => {
     })
 }
 
-module.exports = { msg }
+module.exports = { msg, validateWebhookUrl }

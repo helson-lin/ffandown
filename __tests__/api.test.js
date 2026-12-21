@@ -338,11 +338,16 @@ describe('System Router', () => {
 
     it('sends webhook test via GET /sys/testWebhook', async () => {
         const res = await agent.get('/sys/testWebhook').query({
-            webhooks: 'http://hook.local',
-            webhookType: 'gotify',
+            webhooks: 'http://evil.example/ssrf',
+            webhookType: 'bark',
         })
         expect(res.status).toBe(200)
-        expect(Utils.msg).toHaveBeenCalled()
+        expect(Utils.msg).toHaveBeenCalledWith(
+            'http://hook.local',
+            'gotify',
+            expect.anything(),
+            expect.anything(),
+        )
     })
 })
 

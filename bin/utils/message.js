@@ -136,11 +136,12 @@ const msg = (url, type, text, more) => {
             return Promise.resolve()
     }
     return new Promise((resolve, reject) => {
-        if (!sendInfo.url) { 
+        const requestUrl = validateWebhookUrl(sendInfo.url)
+        if (!requestUrl) { 
             resolve()
         } else {
             request({
-                url: sendInfo.url,
+                url: requestUrl,
                 method: sendInfo.method,
                 headers: {
                     'Content-Type': 'application/json',

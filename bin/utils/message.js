@@ -1,4 +1,5 @@
 const request = require('request')
+const { readConfig } = require('./config')
 /**
  * @description handler url  contains unescaped characters
  * @date 3/16/2023 - 11:46:23 AM
@@ -115,11 +116,14 @@ const getGotifyInfo = ({
  * @param {string} More body text
  * @return {void}
  */
-const msg = (url, type, text, more) => {
-    const safeUrl = validateWebhookUrl(url)
+const msg = (_url, type, text, more) => {
+    // 请求地址只取已保存配置，避免 HTTP 参数流入 outbound request
+    const saved = readConfig()
+    const safeUrl = validateWebhookUrl(saved.webhooks)
+    const webhookType = saved.webhookType || type
     if (!safeUrl) return Promise.resolve()
     let sendInfo
-    switch (type) {
+    switch (webhookType) {
         case 'bark':
             sendInfo = getBarkInfo({ url: safeUrl, text, more })
             break
